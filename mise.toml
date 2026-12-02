@@ -1,0 +1,12 @@
+[tools]
+bats = "1.14.0"
+shellcheck = "0.11.0"
+
+[tasks."check:tasks"]
+description = "Every task definition is valid"
+run = "mise tasks validate"
+
+[tasks.check]
+description = "Lint the library and run its tests"
+depends = ["check:tasks"]
+run = ["shellcheck -x bash-lib.sh tests/*.bats", "bats tests"]

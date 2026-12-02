@@ -1,110 +1,71 @@
 #!/usr/bin/env bash
-#SC2059 is disabled to have POSIX compliant colour text.
-#shellcheck disable=SC2059
+# Pretty-printing helpers for bash scripts. Source this file; it defines
+# functions and colour variables and runs nothing.
 
-export C_GREEN="\\033[32m"
-export C_PINK="\\033[35m"
-export C_BLUE="\\033[94m"
-export C_GOLD="\\033[33m"
-export C_CYAN="\\033[36m"
-export C_REG="\\033[0;39m"
-export C_BLACK="\\e[30m"
-export B_WHITE="\\e[107m"
-export B_GREY="\\e[47m"
-export B_BLUE_LIGHT="\\e[104m"
+export C_GREEN=$'\e[32m'
+export C_PINK=$'\e[35m'
+export C_BLUE=$'\e[94m'
+export C_GOLD=$'\e[33m'
+export C_CYAN=$'\e[36m'
+export C_REG=$'\e[0;39m'
+export C_BLACK=$'\e[30m'
+export B_WHITE=$'\e[107m'
+export B_GREY=$'\e[47m'
+export B_BLUE_LIGHT=$'\e[104m'
 
-run_task () { 
-    local __command=${1}
-    eval "${__command}" 2>/dev/null &
-    pid=$!
-    spin[0]=".    "
-    spin[1]="..   "
-    spin[2]="...  "
-    spin[3]=".... "
-    i=0
-    while kill -0 $pid 2>/dev/null || [ $i -ne 3 ]
-    do
-        i=$(( (i+1) %4 ))
-        announce "${spin[$i]}"
-        sleep .1
-    done
-    printf "${C_GREEN}Done!${C_REG}\n"
+# announce MESSAGE [KIND]
+# KIND: 0 info (default), 1 info (pink), 2 warn, 3 user, 4 error.
+# Backslash escapes in MESSAGE, such as \n, are interpreted.
+announce () {
+    local colour label
+    case "${2:-0}" in
+        1) colour=$C_PINK label=INFO ;;
+        2) colour=$C_GOLD label=WARN ;;
+        3) colour=$C_CYAN label=USER ;;
+        4) colour=$C_PINK label=ERRO ;;
+        *) colour=$C_GREEN label=INFO ;;
+    esac
+    printf '\r%s[%s]%s %b%s\n' "$colour" "$label" "$C_REG" "$1" "$C_REG"
 }
 
-ask_permission () {  
-    announce "${1}" 0
-    printf " ${C_REG}(y/n): "
-    while true
-    do
-        if [ "${auto_approve}" ]; then ans="y" && echo "y (auto)"; else read -r ans; fi
-        case ${ans} in
-        [yY]* ) break;;
-        [nN]* ) announce "${3}" 4; exit;;
-        * ) announce "Please enter y or n (y/n):" 3;;
+# ask_permission QUESTION [DECLINE_MESSAGE]
+# Returns 0 on yes, 1 on no or end of input. A non-empty $auto_approve answers yes.
+ask_permission () {
+    local ans
+    printf '\r%s[USER]%s %b (y/n): ' "$C_CYAN" "$C_REG" "$1"
+    while true; do
+        if [ -n "${auto_approve:-}" ]; then
+            ans=y
+            echo "y (auto)"
+        elif ! read -r ans; then
+            echo
+            return 1
+        fi
+        case "$ans" in
+            [yY]*) return 0 ;;
+            [nN]*) [ -n "${2:-}" ] && announce "$2" 4; return 1 ;;
+            *) printf '\r%s[USER]%s Please enter y or n (y/n): ' "$C_CYAN" "$C_REG" ;;
         esac
     done
 }
 
-announce () {
-    local __message=${1}
-    local __kind=${2}
-    if [[ "$__kind" -eq "0" ]]; then 
-        printf "\r${C_GREEN}[INFO]${C_REG} ${__message}${C_REG}\n"
-    elif [[ "$__kind" -eq "1" ]]; then
-        printf "\r${C_PINK}[INFO]${C_REG} ${__message}${C_REG}\n"
-    elif [[ "$__kind" -eq "2" ]]; then
-        printf "\r${C_GOLD}[WARN]${C_REG} ${__message}${C_REG}\n"
-    elif [[ "$__kind" -eq "3" ]]; then 
-        printf "\r${C_CYAN}[USER]${C_REG} ${__message}${C_REG}\n"
-    elif [[ "$__kind" -eq "4" ]]; then 
-        printf "\r${C_PINK}[ERRO]${C_REG} ${__message}${C_REG}\n"
+# run_task COMMAND [ARG...]
+# Runs the command with its output discarded, shows a spinner until it ends,
+# and returns its exit status.
+run_task () {
+    local frames=(".   " "..  " "... " "....") i=0 status=0 pid
+    "$@" >/dev/null 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '\r%s[INFO]%s %s' "$C_GREEN" "$C_REG" "${frames[i]}"
+        i=$(( (i + 1) % ${#frames[@]} ))
+        sleep 0.1
+    done
+    wait "$pid" || status=$?
+    if [ "$status" -eq 0 ]; then
+        announce "Done!"
+    else
+        announce "Failed with status $status" 4
     fi
-}
-
-check_deps () { #this command expects an associative array of binary_name: brew package
-# Example:
-# $ declare -A deps=( ["gcloud"]="google-cloud-sdk" )
-# $ check_deps "$(declare -p deps)"
-	eval "declare -A __deps=${1#*=}"
-	local __resp
-	for dep in "${!__deps[@]}"; do
-		command -v "${dep}" &> /dev/null
-		local __resp=$?
-		if [[ $__resp -ne 0 ]]; then
-            ask_permission "${dep} not found. Should we install it?" "We cannot proceed without ${dep}"
-            install_dep "${__deps[$dep]}" 
-		fi
-	done
-  announce "Dependency check complete!\n" 0
-}
-
-install_dep() {
-    local __target=${1}
-    if [[ "$OSTYPE" == "darwin"* ]]; then
-        brew install "${__target}"
-    elif [[ "$OSTYPE" == "linux-gnu" ]]; then
-        announce "Linux currently not supported. Exiting..." 1
-        exit 1
-    else 
-        echo "${C_PINK}[ERRO]${C_REG} "  
-        announce "Unsupported OS. Exiting..." 1
-        exit 1
-    fi
-}
-    
-keychain_del () {
-    local __account=${1}; local __service=${2}
-    security delete-generic-password -a "${__account}" -s "${__service}" > /dev/null 2>&1
-}
-
-keychain_get () {
-    local __account=${1}; local __service=${2}
-    security find-generic-password -a "${__account}" -s "${__service}" -w 2> /dev/null
-}
-
-keychain_set () {
-    local __account=${1}; local __service=${2}; local __value=${3};
-    keychain_del "${__account}" "${__service}" || true
-    sleep 0.5
-    security add-generic-password -a "${__account}" -s "${__service}" -w "${__value}" #> /dev/null 2>&1
+    return "$status"
 }
